@@ -1,10 +1,5 @@
 const chromium = require('@sparticuz/chromium');
-const puppeteerCore = require('puppeteer-core');
-const { addExtra } = require('puppeteer-extra');
-const StealthPlugin = require('puppeteer-extra-plugin-stealth');
-
-const puppeteer = addExtra(puppeteerCore);
-puppeteer.use(StealthPlugin());
+const puppeteer = require('puppeteer-core');
 
 async function extractM3u8(targetUrl) {
   const browser = await puppeteer.launch({
@@ -21,6 +16,10 @@ async function extractM3u8(targetUrl) {
 
   try {
     const page = await browser.newPage();
+    await page.setUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    );
+
     let foundM3u8 = null;
 
     await page.setRequestInterception(true);
