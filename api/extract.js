@@ -1,84 +1,51 @@
-const chromium = require('@sparticuz/chromium');
-const puppeteer = require('puppeteer-core');
-const path = require('path');
+function extractM3u8FromText(text) {
+  if (!text) return null;
+  // Unescape common JSON/JS slashes like https:\/\/...m3u8
+  const cleaned = text.replace(/\\\//g, '/');
+  const match = cleaned.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
+  return match ? match[0] : null;
+}
+
+async function fetchHtml(url) {
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} fetching ${url}`);
+  }
+  return res.text();
+}
 
 async function extractM3u8(targetUrl) {
-  const executablePath = await chromium.executablePath();
-  const execDir = path.dirname(executablePath);
+  const pageHtml = await fetchHtml(targetUrl);
 
-  process.env.LD_LIBRARY_PATH = [
-    execDir,
-    '/tmp',
-    process.env.LD_LIBRARY_PATH || '',
-  ]
-    .filter(Boolean)
-    .join(':');
+  // Check if .m3u8 is already in the main page HTML
+  const directMatch = extractM3u8FromText(pageHtml);
+  if (directMatch) return directMatch;
 
-  const browser = await puppeteer.launch({
-    args: [
-      ...chromium.args,
-      '--disable-notifications',
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-    ],
-    defaultViewport: chromium.defaultViewport,
-    executablePath,
-    headless: chromium.headless,
-  });
+  // Look for iframe src inside .responsive-player (or fallback iframe)
+  const responsiveMatch =
+    pageHtml.match(/class=["'][^"']*responsive-player[^"']*["'][\s\S]*?<iframe[^>]+src=["']([^"']+)["']/i) ||
+    pageHtml.match(/<iframe[^>]+src=["']([^"']+)["'][^>]*>/i);
 
-  try {
-    const page = await browser.newPage();
-    await page.setUserAgent(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-    );
-
-    let foundM3u8 = null;
-
-    await page.setRequestInterception(true);
-    page.on('request', (req) => {
-      if (foundM3u8) {
-        return req.abort();
-      }
-      const reqUrl = req.url();
-      if (reqUrl.includes('.m3u8')) {
-        foundM3u8 = reqUrl;
-        return req.abort();
-      }
-      return req.continue();
-    });
-
-    await page.goto(targetUrl, {
-      waitUntil: 'domcontentloaded',
-      timeout: 25000,
-    });
-
-    const embedUrl = await page.evaluate(() => {
-      const iframe = document.querySelector('.responsive-player iframe');
-      return iframe ? iframe.src : null;
-    });
-
-    if (!embedUrl) {
-      throw new Error('Embed URL not found');
-    }
-
-    await page.goto(embedUrl, {
-      waitUntil: 'domcontentloaded',
-      timeout: 25000,
-    });
-
-    const start = Date.now();
-    while (!foundM3u8 && Date.now() - start < 8000) {
-      await new Promise((r) => setTimeout(r, 250));
-    }
-
-    if (!foundM3u8) {
-      throw new Error('No .m3u8 link detected');
-    }
-
-    return foundM3u8;
-  } finally {
-    await browser.close().catch(() => {});
+  if (!responsiveMatch || !responsiveMatch[1]) {
+    throw new Error('Embed URL not found (page may require JS execution)');
   }
+
+  const embedUrl = new URL(responsiveMatch[1], targetUrl).toString();
+  const embedHtml = await fetchHtml(embedUrl);
+
+  const streamMatch = extractM3u8FromText(embedHtml);
+  if (!streamMatch) {
+    throw new Error('No .m3u8 link found in HTML (stream URL may be generated dynamically in JS)');
+  }
+
+  return streamMatch;
 }
 
 module.exports = async (req, res) => {
