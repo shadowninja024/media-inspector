@@ -1,7 +1,19 @@
 const chromium = require('@sparticuz/chromium');
 const puppeteer = require('puppeteer-core');
+const path = require('path');
 
 async function extractM3u8(targetUrl) {
+  const executablePath = await chromium.executablePath();
+  const execDir = path.dirname(executablePath);
+
+  process.env.LD_LIBRARY_PATH = [
+    execDir,
+    '/tmp',
+    process.env.LD_LIBRARY_PATH || '',
+  ]
+    .filter(Boolean)
+    .join(':');
+
   const browser = await puppeteer.launch({
     args: [
       ...chromium.args,
@@ -10,7 +22,7 @@ async function extractM3u8(targetUrl) {
       '--disable-setuid-sandbox',
     ],
     defaultViewport: chromium.defaultViewport,
-    executablePath: await chromium.executablePath(),
+    executablePath,
     headless: chromium.headless,
   });
 
